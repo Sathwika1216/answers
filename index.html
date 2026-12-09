@@ -1,142 +1,149 @@
-<!DOCTYPE html>
-<meta charset="UTF-8">
-<plaintext>
-#include <unistd.h>
+server program(server.c)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <netinet/ip.h>
-#include <netinet/tcp.h>
+#include <unistd.h>
 #include <arpa/inet.h>
 
-#define PCKT_LEN 8192
+#define PORT 8080
 
-// IP Header structure (20 bytes)
-struct ipheader {
-    unsigned char      iph_ihl:5, iph_ver:4;
-    unsigned char      iph_tos;
-    unsigned short int iph_len;
-    unsigned short int iph_ident;
-    unsigned short int iph_offset;
-    unsigned char      iph_ttl;
-    unsigned char      iph_protocol;
-    unsigned short int iph_chksum;
-    unsigned int       iph_sourceip;
-    unsigned int       iph_destip;
-};
+int main() {
+    int server_fd, new_socket;
+    struct sockaddr_in address;
+    int addrlen = sizeof(address);
+    char op[20];
+    int a, b, result;
+    char response[100];
 
-// TCP Header structure (20 bytes)
-struct tcpheader {
-    unsigned short int tcph_srcport;
-    unsigned short int tcph_destport;
-    unsigned int       tcph_seqnum;
-    unsigned int       tcph_acknum;
-    unsigned char      tcph_res1:4, tcph_hlen:4;
-    unsigned char      tcph_fin:1,
-                       tcph_syn:1,
-                       tcph_rst:1,
-                       tcph_psh:1,
-                       tcph_ack:1,
-                       tcph_urg:1,
-                       tcph_res2:2;
-    unsigned short int tcph_win;
-    unsigned short int tcph_chksum;
-    unsigned short int tcph_urgptr;
-};
-
-// Checksum calculation function
-unsigned short csum(unsigned short *buf, int len) {
-    unsigned long sum;
-    for (sum = 0; len > 0; len--)
-        sum += *buf++;
-    sum = (sum >> 16) + (sum & 0xffff);
-    sum += (sum >> 16);
-    return (unsigned short)(~sum);
-}
-
-int main(int argc, char *argv[]) {
-    int sd;
-    char buffer[PCKT_LEN];
-    struct ipheader *ip = (struct ipheader *) buffer;
-    struct tcpheader *tcp = (struct tcpheader *) (buffer + sizeof(struct ipheader));
-    struct sockaddr_in sin;
-    int one = 1;
-    const int *val = &one;
-
-    memset(buffer, 0, PCKT_LEN);
-
-    if (argc != 5) {
-        printf("- Invalid parameters!!!\n");
-        printf("- Usage: %s <source IP> <source port> <target IP> <target port>\n", argv[0]);
-        exit(-1);
+    // Create socket
+    if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 0) {
+        perror("Socket failed");
+        exit(EXIT_FAILURE);
     }
 
-    // Create a raw socket with TCP protocol
-    sd = socket(PF_INET, SOCK_RAW, IPPROTO_TCP);
-    if (sd < 0) {
-        perror("socket() error");
-        exit(-1);
-    } else {
-        printf("socket() - SOCK_RAW and tcp protocol is OK.\n");
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = INADDR_ANY;
+    address.sin_port = htons(PORT);
+
+    // Bind socket to port
+    if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        perror("Bind failed");
+        exit(EXIT_FAILURE);
     }
 
-    // Address family and destination details
-    sin.sin_family = AF_INET;
-    sin.sin_port = htons(atoi(argv[4]));
-    sin.sin_addr.s_addr = inet_addr(argv[3]);
-
-    // Fabricate the IP header
-    ip->iph_ihl = 5;
-    ip->iph_ver = 4;
-    ip->iph_tos = 16;
-    ip->iph_len = sizeof(struct ipheader) + sizeof(struct tcpheader);
-    ip->iph_ident = htons(54321);
-    ip->iph_offset = 0;
-    ip->iph_ttl = 64;
-    ip->iph_protocol = IPPROTO_TCP;
-    ip->iph_chksum = 0;
-    ip->iph_sourceip = inet_addr(argv[1]);
-    ip->iph_destip = inet_addr(argv[3]);
-
-    // Fabricate the TCP header
-    tcp->tcph_srcport = htons(atoi(argv[2]));
-    tcp->tcph_destport = htons(atoi(argv[4]));
-    tcp->tcph_seqnum = htonl(1);
-    tcp->tcph_acknum = 0;
-    tcp->tcph_hlen = 5;
-    tcp->tcph_syn = 1;
-    tcp->tcph_ack = 0;
-    tcp->tcph_win = htons(32767);
-    tcp->tcph_chksum = 0;
-    tcp->tcph_urgptr = 0;
-
-    // Calculate IP checksum
-    ip->iph_chksum = csum((unsigned short *) buffer, sizeof(struct ipheader) / 2);
-
-    // Inform the kernel not to fill up the packet structure (we built it manually)
-    if (setsockopt(sd, IPPROTO_IP, IP_HDRINCL, val, sizeof(one)) < 0) {
-        perror("setsockopt() error");
-        exit(-1);
-    } else {
-        printf("setsockopt() is OK.\n");
+    // Listen for incoming connections
+    if (listen(server_fd, 3) < 0) {
+        perror("Listen failed");
+        exit(EXIT_FAILURE);
     }
 
-    // Send 20 packets in a loop
-    unsigned int count;
-    for (count = 1; count <= 20; count++) {
-        if (sendto(sd, buffer, ip->iph_len, 0, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
-            perror("sendto() error");
-            exit(-1);
+    printf("Server listening on port %d...\n", PORT);
+
+    if ((new_socket = accept(server_fd, (struct sockaddr *)&address, (socklen_t *)&addrlen)) < 0) {
+        perror("Accept failed");
+        exit(EXIT_FAILURE);
+    }
+
+    // Receive operation and parameters from client
+    read(new_socket, op, sizeof(op));
+    read(new_socket, &a, sizeof(a));
+    read(new_socket, &b, sizeof(b));
+
+    // Execute remote procedure
+    if (strcmp(op, "add") == 0) {
+        result = a + b;
+        sprintf(response, "Addition = %d", result);
+    } else if (strcmp(op, "sub") == 0) {
+        result = a - b;
+        sprintf(response, "Subtraction = %d", result);
+    } else if (strcmp(op, "mul") == 0) {
+        result = a * b;
+        sprintf(response, "Multiplication = %d", result);
+    } else if (strcmp(op, "div") == 0) {
+        if (b != 0) {
+            result = a / b;
+            sprintf(response, "Division = %d", result);
         } else {
-            printf("Count #%u - sendto() is OK.\n", count);
-            sleep(1);
+            sprintf(response, "Error: Division by zero");
         }
+    } else {
+        sprintf(response, "Invalid operation");
     }
 
-    close(sd);
+    // Send result back to client
+    send(new_socket, response, strlen(response) + 1, 0);
+    printf("Processed %s(%d, %d) -> %s\n", op, a, b, response);
+
+    close(new_socket);
+    close(server_fd);
     return 0;
 }
+client program(client.c)
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+
+#define PORT 8080
+
+int main() {
+    int sock = 0;
+    struct sockaddr_in serv_addr;
+    char op[20];
+    int a, b;
+    char buffer[100] = {0};
+
+    if ((sock = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+        printf("\nSocket creation error\n");
+        return -1;
+    }
+
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(PORT);
+
+    if (inet_pton(AF_INET, "127.0.0.1", &serv_addr.sin_addr) <= 0) {
+        printf("\nInvalid address / Address not supported\n");
+        return -1;
+    }
+
+    if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
+        printf("\nConnection Failed\n");
+        return -1;
+    }
+
+    printf("Client ready, type and press enter key.\n");
+    printf("enter operation to perform (add, sub, mul, etc)\n");
+    scanf("%s", op);
+
+    printf("enter first parameter\n");
+    scanf("%d", &a);
+
+    printf("enter second parameter\n");
+    scanf("%d", &b);
+
+    // Send RPC request to server
+    send(sock, op, sizeof(op), 0);
+    send(sock, &a, sizeof(a), 0);
+    send(sock, &b, sizeof(b), 0);
+
+    // Receive and display result
+    read(sock, buffer, sizeof(buffer));
+    printf("%s\n", buffer);
+
+    close(sock);
+    return 0;
+}
+Open Terminal 1 for the server:
+
+Bash
+gcc server.c -o server
+./server
+Open Terminal 2 for the client:
+
+Bash
+gcc client.c -o client
+./client
 output:
 Client ready, type and press enter key
 Enter operation to perform (add, sub, mul, div)
